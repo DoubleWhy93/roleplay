@@ -1,0 +1,15 @@
+__pycache__/
+*.py[cod]
+chatgpt/dist/
+*.bak
+.agents/plugins/rpg-hud/node_modules/
+
+# Ignore active/saved campaign runs (keep directory marker only)
+campaigns/*
+!campaigns/.gitkeep
+
+# Ignore user-created worlds & characters (keep templates and example-* starters)
+library/worlds/*
+!library/worlds/example-*.md
+library/characters/*
+!library/characters/example-*.md

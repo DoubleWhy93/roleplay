@@ -1,0 +1,11 @@
+{
+  "name": "rpg-hud",
+  "displayName": "RPG Campaign HUD",
+  "version": "1.0.0",
+  "description": "Live side-pane and global dashboard for bilingual (EN/ZH) tabletop RPG and Story campaigns backed by campaigns/ and library/.",
+  "suggestedPrompts": [
+    "Open the RPG HUD side pane",
+    "Start a new RPG campaign in English using Ashen Harbor, Kaelen Ward (human), and Lyra Chen (AI)",
+    "Show status for my active campaign"
+  ]
+}

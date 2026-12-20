@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "rpg-hud": {
+      "command": "node",
+      "args": [
+        "${PLUGIN_ROOT}/dist/server.cjs",
+        "--campaigns-dir",
+        "${PLUGIN_ROOT}/../../../campaigns",
+        "--library-dir",
+        "${PLUGIN_ROOT}/../../../library"
+      ]
+    }
+  }
+}
