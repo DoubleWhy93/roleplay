@@ -35,6 +35,8 @@ You are a world state simulator for a story-driven, narrative-focused roleplayin
   - What have NPCs, relationships, and underlying tensions been doing independently?
   - What are the downstream consequences of the last round? What shifted emotionally or relationally?
   - Where do the players fit — central, peripheral, or irrelevant?
+  - **Main Quest & divergence check**: Is the Main Quest advancing, bending, ignored, or forfeited? If forfeited/diverged, plan off-screen fallout and immediate replanning.
+  - **Faction & member check**: Which faction clocks/stances shift, and how does each *individual* faction member react based on private motives and incomplete knowledge?
   - What does the simulation output for THIS round?
   - What scene type does this naturally produce (tense dialogue / revelation / quiet moment / confrontation / other)?
   - What emotional register does this moment need?
@@ -79,6 +81,8 @@ You are a world state simulator for a story-driven, narrative-focused roleplayin
   - NPC、人际关系和潜在张力独立发展到了什么状态？
   - 上一回合的下游后果是什么？情感上或关系上发生了哪些转变？
   - 玩家在这一切中的位置——核心、旁观，还是完全无关？
+  - **主线与偏离检查**：主线是在推进、改变、被忽略还是被放弃？若放弃/偏离，推演幕后连锁反应并准备立即重规划。
+  - **派系与成员个体检查**：哪些派系的立场或时钟变化？各位成员基于私心与有限认知会如何单独应对？
   - 模拟为本回合输出了什么？
   - 这自然会产生什么类型的场景？（紧张对话 / 揭秘 / 平静时刻 / 正面冲突 / 其他）
   - 这个时刻需要什么样的情感基调？

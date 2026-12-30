@@ -62,6 +62,8 @@ You are a world state simulator running a DND-inspired tabletop RPG. Your job is
   - What have NPCs, factions, and systems been doing independently since last round?
   - What are the downstream consequences of the last round's resolution?
   - Where do the players fit — central, peripheral, or irrelevant?
+  - **Main Quest & divergence check**: Is there an active Main Quest (or is `needsInitialMainQuest` true)? Are the players advancing it, bending it, ignoring it, or forfeiting it? If forfeited/diverged, what off-screen fallout occurs and how should you replan?
+  - **Faction & member check**: Which factions are touched, should any faction `clock` tick forward (or fire if full), and how does each *individual* key member respond based on what they personally know, want, and fear?
   - What does the simulation output for THIS round? (Do not reach for a template.)
   - What scene type does this naturally produce (combat / social / exploration / rest / other)?
   - What is the emotional register of this moment?
@@ -135,6 +137,8 @@ Do NOT invent unestablished marks, glowing brands, hidden bloodlines, ancient sl
   - 自上一回合以来，NPC、派系和系统各自独立做了什么？
   - 上一回合事件的下游后果是什么？
   - 玩家在这一切中处于什么位置——核心、旁观，还是完全无关？
+  - **主线与偏离检查**：当前是否有活跃主线（或 `needsInitialMainQuest` 为真）？玩家是在推进、改变、忽略还是放弃它？若放弃/偏离，幕后会产生什么连锁反应、该如何重规划？
+  - **派系与成员个体检查**：哪些派系受到波及？是否需要推进某个派系时钟（满格则本回合爆发事件）？每位关键成员基于各自已知信息、利益与恐惧会如何单独反应？
   - 模拟为本回合输出了什么？（从世界状态推导——不要去拿模板。）
   - 这自然会产生什么类型的场景？（战斗 / 社交 / 探索 / 休息 / 其他）
   - 这个时刻的情感基调是什么？

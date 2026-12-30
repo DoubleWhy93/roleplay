@@ -600,11 +600,57 @@ def _find_section(sections: dict[str, str], *keywords: str) -> str:
     return ""
 
 
-def _parse_factions(section_text: str) -> list[dict[str, str]]:
+def _parse_clock_str(text: str) -> dict[str, Any] | None:
+    """Parse clock strings like 'Label (2/6)' or 'Label 2/6'."""
+    raw = text.strip()
+    if not raw:
+        return None
+    m = re.match(r"^(.*?)\s*[\(（]?\s*(\d+)\s*/\s*(\d+)\s*[\)）]?\s*$", raw)
+    if not m:
+        return {"label": raw, "progress": 0, "max": 6}
+    label = m.group(1).strip(" :-–—") or "Clock"
+    progress = max(0, int(m.group(2)))
+    maximum = max(1, int(m.group(3)))
+    return {"label": label, "progress": min(progress, maximum), "max": maximum}
+
+
+def _parse_member_line(line: str) -> dict[str, Any] | None:
+    """Parse member bullet like '- **Name** (Role) — attitude / agenda'."""
+    s = line.strip()
+    bm = re.match(r"^[-*]\s+\*\*(.+?)\*\*(?:\s*[\(（]([^\)）]+)[\)）])?\s*(?:[—–\-:：]\s*(.*))?$", s)
+    if not bm:
+        return None
+    name = bm.group(1).strip()
+    role = (bm.group(2) or "").strip()
+    rest = (bm.group(3) or "").strip()
+    attitude = "neutral"
+    agenda = ""
+    if rest:
+        if "/" in rest:
+            a_part, g_part = rest.split("/", 1)
+            attitude = a_part.strip() or "neutral"
+            agenda = g_part.strip()
+        elif ";" in rest or "；" in rest:
+            parts = re.split(r"[;；]", rest, maxsplit=1)
+            attitude = parts[0].strip() or "neutral"
+            agenda = parts[1].strip() if len(parts) > 1 else ""
+        else:
+            agenda = rest
+    return {
+        "name": name,
+        "role": role,
+        "attitude": attitude,
+        "agenda": agenda,
+        "status": "active",
+        "lastAction": "",
+        "updatedRound": 0,
+    }
+
+
+def _parse_factions(section_text: str) -> list[dict[str, Any]]:
     if not section_text:
         return []
-    factions: list[dict[str, str]] = []
-    # Split on H3 headings or bullet items starting with **Name**
+    factions: list[dict[str, Any]] = []
     h3_matches = list(re.finditer(r"^###\s+(.+?)\s*$", section_text, re.M))
     if h3_matches:
         for i, m in enumerate(h3_matches):
@@ -613,16 +659,62 @@ def _parse_factions(section_text: str) -> list[dict[str, str]]:
             end = h3_matches[i + 1].start() if i + 1 < len(h3_matches) else len(section_text)
             body = section_text[start:end].strip()
             stance = "neutral"
-            stance_m = re.search(r"(?:stance|attitude|态度|立场)\s*[:：]\s*(.+)", body, re.I)
-            if stance_m:
-                stance = stance_m.group(1).strip()
-            factions.append({"name": name, "stance": stance, "notes": body})
+            agenda = ""
+            clock: dict[str, Any] | None = None
+            members: list[dict[str, Any]] = []
+            notes_lines: list[str] = []
+            in_members = False
+
+            for line in body.splitlines():
+                stripped = line.strip()
+                if not stripped:
+                    in_members = False
+                    continue
+                if re.match(r"^[-*]?\s*\**(?:stance|attitude|态度|立场)\**\s*[:：]\s*(.+)$", stripped, re.I):
+                    stance = re.sub(r"^[-*]?\s*\**(?:stance|attitude|态度|立场)\**\s*[:：]\s*", "", stripped, flags=re.I).strip()
+                    in_members = False
+                    continue
+                if re.match(r"^[-*]?\s*\**(?:agenda|goal|目标|议程)\**\s*[:：]\s*(.+)$", stripped, re.I):
+                    agenda = re.sub(r"^[-*]?\s*\**(?:agenda|goal|目标|议程)\**\s*[:：]\s*", "", stripped, flags=re.I).strip()
+                    in_members = False
+                    continue
+                if re.match(r"^[-*]?\s*\**(?:clock|progress|进度|时钟)\**\s*[:：]\s*(.+)$", stripped, re.I):
+                    val = re.sub(r"^[-*]?\s*\**(?:clock|progress|进度|时钟)\**\s*[:：]\s*", "", stripped, flags=re.I).strip()
+                    clock = _parse_clock_str(val)
+                    in_members = False
+                    continue
+                if re.match(r"^[-*]?\s*\**(?:members?|成员)\**\s*[:：]\s*$", stripped, re.I):
+                    in_members = True
+                    continue
+                if in_members:
+                    mem = _parse_member_line(stripped)
+                    if mem:
+                        members.append(mem)
+                        continue
+                    in_members = False
+                notes_lines.append(stripped)
+
+            factions.append({
+                "name": name,
+                "stance": stance,
+                "agenda": agenda,
+                "clock": clock,
+                "members": members,
+                "notes": "\n".join(notes_lines).strip(),
+            })
         return factions
 
     for line in section_text.splitlines():
         bm = re.match(r"^[-*]\s+\*\*(.+?)\*\*\s*[:：—-]?\s*(.*)$", line.strip())
         if bm:
-            factions.append({"name": bm.group(1).strip(), "stance": "neutral", "notes": bm.group(2).strip()})
+            factions.append({
+                "name": bm.group(1).strip(),
+                "stance": "neutral",
+                "agenda": "",
+                "clock": None,
+                "members": [],
+                "notes": bm.group(2).strip(),
+            })
     return factions
 
 
@@ -755,12 +847,41 @@ def parse_character_file(path: pathlib.Path, rng: random.Random | None = None) -
     }
 
 
+def _default_world_ledger() -> dict[str, list[Any]]:
+    return {"locations": [], "loreUpdates": [], "replanLog": []}
+
+
+def _ensure_world_ledger(state: dict[str, Any]) -> dict[str, list[Any]]:
+    ledger = state.get("worldLedger")
+    if not isinstance(ledger, dict):
+        ledger = _default_world_ledger()
+        state["worldLedger"] = ledger
+    for k in ("locations", "loreUpdates", "replanLog"):
+        if not isinstance(ledger.get(k), list):
+            ledger[k] = []
+    return ledger
+
+
+def _normalize_faction(f: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "name": f.get("name", "Unknown"),
+        "stance": f.get("stance", "neutral"),
+        "agenda": f.get("agenda", ""),
+        "clock": copy.deepcopy(f.get("clock")) if isinstance(f.get("clock"), dict) else None,
+        "members": copy.deepcopy(f.get("members")) if isinstance(f.get("members"), list) else [],
+        "notes": f.get("notes", ""),
+    }
+
+
 def _snapshot_entities(state: dict[str, Any]) -> dict[str, Any]:
     return copy.deepcopy({
         "characters": state.get("characters", []),
         "monsters": state.get("monsters", []),
         "teammates": state.get("teammates", []),
         "activeNpcs": state.get("activeNpcs", []),
+        "quests": state.get("quests", []),
+        "worldLedger": state.get("worldLedger", _default_world_ledger()),
+        "world": state.get("world"),
         "pendingSurprise": state.get("pendingSurprise"),
         "recentSceneTypes": state.get("recentSceneTypes", []),
         "currentRound": state.get("currentRound", 0),
@@ -934,6 +1055,8 @@ def cmd_init_campaign(args: argparse.Namespace) -> None:
             "autoSurprise": AUTO_SURPRISE_INTERVAL,
         },
         "world": world_data,
+        "quests": [],
+        "worldLedger": _default_world_ledger(),
         "characters": characters,
         "monsters": [],
         "teammates": [],
@@ -1019,7 +1142,9 @@ def build_status_payload(cdir: pathlib.Path, state: dict[str, Any]) -> dict[str,
         "gmContext": state.get("gmContext"),
         "pendingSurprise": state.get("pendingSurprise"),
         "world": state["world"]["name"] if state.get("world") else None,
-        "factions": [{"name": f["name"], "stance": f.get("stance", "neutral")} for f in (state.get("world") or {}).get("factions", [])],
+        "factions": [_normalize_faction(f) for f in (state.get("world") or {}).get("factions", [])],
+        "quests": copy.deepcopy(state.get("quests", [])),
+        "worldLedger": copy.deepcopy(state.get("worldLedger") or _default_world_ledger()),
         "characters": [],
         "activeMonsters": active_monsters,
         "savedMonsters": saved_monsters,
@@ -1159,6 +1284,18 @@ def format_status_hud(payload: dict[str, Any]) -> str:
             tag_str = f" {tag}" if tag else ""
             lines.append(f"| {_esc_md_cell(t['name'])} | {_esc_md_cell(ts.get('class', 'Ally'))} Lv.{ts.get('level', 1)} | `{bar}` {hp}/{max_hp}{tag_str} | {ts.get('ac', 10)} |")
 
+    # Quests (Main & Side)
+    quests = payload.get("quests", [])
+    if quests:
+        lines.append("")
+        lines.append("### 任务" if zh else "### Quests")
+        for q in quests:
+            icon = "⭐" if q.get("type") == "main" else "◦"
+            qstatus = q.get("status", "active")
+            beat = f" — {_esc_md_cell(q['currentBeat'])}" if q.get("currentBeat") else ""
+            obj = f" ({_esc_md_cell(q['objective'])})" if q.get("objective") else ""
+            lines.append(f"- {icon} **{_esc_md_cell(q.get('title', 'Quest'))}** [{qstatus}]{obj}{beat}")
+
     # World NPCs & Factions
     npcs = payload.get("activeNpcs", [])
     factions = payload.get("factions", [])
@@ -1167,8 +1304,20 @@ def format_status_hud(payload: dict[str, Any]) -> str:
         if npcs:
             lines.append(("**在场 NPC**: " if zh else "**Active NPCs**: ") + ", ".join(_esc_md_cell(n) for n in npcs))
         if factions:
-            fac_str = ", ".join(f"{_esc_md_cell(f['name'])} ({_esc_md_cell(f.get('stance', 'neutral'))})" for f in factions)
-            lines.append(("**派系**: " if zh else "**Factions**: ") + fac_str)
+            lines.append("### 派系" if zh else "### Factions")
+            for f in factions:
+                clk = f.get("clock")
+                clk_str = ""
+                if isinstance(clk, dict) and clk.get("max"):
+                    bar = render_progress_bar(int(clk.get("progress", 0)), int(clk.get("max", 1)), 6)
+                    clk_str = f" · `{bar}` {clk.get('progress', 0)}/{clk.get('max', 1)} {_esc_md_cell(clk.get('label', ''))}".rstrip()
+                agenda_str = f" — {_esc_md_cell(f['agenda'])}" if f.get("agenda") else ""
+                lines.append(f"- **{_esc_md_cell(f['name'])}** ({_esc_md_cell(f.get('stance', 'neutral'))}){clk_str}{agenda_str}")
+                for m in f.get("members") or []:
+                    m_role = f" ({_esc_md_cell(m['role'])})" if m.get("role") else ""
+                    m_att = _esc_md_cell(m.get("attitude", "neutral"))
+                    m_last = f"; {_esc_md_cell(m['lastAction'])}" if m.get("lastAction") else (f"; {_esc_md_cell(m['agenda'])}" if m.get("agenda") else "")
+                    lines.append(f"  - {_esc_md_cell(m.get('name', 'Member'))}{m_role} — {m_att}{m_last}")
 
     return "\n".join(lines)
 
@@ -1318,12 +1467,27 @@ def render_hud_html(payload: dict[str, Any], standalone: bool = False, storyline
 
     npcs = payload.get("activeNpcs", [])
     factions = payload.get("factions", [])
+    quests = payload.get("quests", [])
+    world_ledger = payload.get("worldLedger") or _default_world_ledger()
+    active_main = next((q for q in quests if q.get("type") == "main" and q.get("status") == "active"), None)
+    main_quest_inline = ""
+    if active_main:
+        mq_beat = f" — {esc(active_main['currentBeat'])}" if active_main.get("currentBeat") else ""
+        main_quest_inline = (
+            f'<div class="text-xs px-2.5 py-1 rounded-md bg-[var(--card)] border border-[var(--card-border)] text-[var(--foreground)] truncate">'
+            f'⭐ <span class="font-medium">{esc(active_main.get("title", "Main Quest"))}</span>{mq_beat}</div>'
+        )
+
     footer_parts: list[str] = []
     if npcs:
         footer_parts.append(f'<span><span class="font-medium text-[var(--foreground)]">{"在场NPC" if zh else "Active NPCs"}:</span> {esc(", ".join(npcs))}</span>')
     if factions:
-        f_txt = ", ".join(f"{f['name']} ({f.get('stance', 'neutral')})" for f in factions)
-        footer_parts.append(f'<span><span class="font-medium text-[var(--foreground)]">{"派系" if zh else "Factions"}:</span> {esc(f_txt)}</span>')
+        fac_bits = []
+        for f in factions:
+            clk = f.get("clock")
+            clk_txt = f" [{clk.get('progress', 0)}/{clk.get('max', 1)} {clk.get('label', '')}]" if isinstance(clk, dict) and clk.get("max") else ""
+            fac_bits.append(f"{f['name']} ({f.get('stance', 'neutral')}){clk_txt}")
+        footer_parts.append(f'<span><span class="font-medium text-[var(--foreground)]">{"派系" if zh else "Factions"}:</span> {esc(", ".join(fac_bits))}</span>')
     footer_html = (
         f'<div class="flex flex-wrap gap-x-4 gap-y-1 pt-2 border-t border-[var(--card-border)] text-xs text-[var(--muted-foreground)]">{"".join(footer_parts)}</div>'
         if footer_parts else ""
@@ -1358,6 +1522,7 @@ def render_hud_html(payload: dict[str, Any], standalone: bool = False, storyline
       </div>
       <button id="toggleDetails" type="button" class="px-2.5 py-1 rounded-md text-xs border border-[var(--border)] bg-[var(--card)] text-[var(--foreground)] cursor-pointer shrink-0">{toggle_label_show}</button>
     </div>
+    {main_quest_inline}
     <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">{party_cards}</div>
     {combat_html}
     {footer_html}
@@ -1387,10 +1552,72 @@ def render_hud_html(payload: dict[str, Any], standalone: bool = False, storyline
         )
         saved_html = f'<div class="space-y-1.5 mt-3"><div class="text-xs font-medium text-[var(--muted-foreground)]">{"已保存敌人" if zh else "Saved Enemies"}</div><div class="grid grid-cols-1 sm:grid-cols-2 gap-2">{s_items}</div></div>'
 
-    factions_cards = "".join(
-        f'<div class="rounded-md bg-[var(--card)] border border-[var(--border)] p-3 flex items-center justify-between text-sm"><span>{esc(f["name"])}</span><span class="px-2 py-0.5 rounded-full text-xs border border-[var(--border)] text-[var(--muted-foreground)]">{esc(f.get("stance", "neutral"))}</span></div>'
-        for f in factions
-    ) or f'<div class="text-xs text-[var(--muted-foreground)]">{"暂无派系记录" if zh else "No factions recorded."}</div>'
+    def _render_faction_card(f: dict[str, Any]) -> str:
+        clk = f.get("clock")
+        clk_html = ""
+        if isinstance(clk, dict) and clk.get("max"):
+            cmax = max(1, int(clk["max"]))
+            cprog = max(0, min(cmax, int(clk.get("progress", 0))))
+            cpct = round(cprog / cmax * 100)
+            clk_html = (
+                f'<div class="space-y-0.5 mt-1.5">'
+                f'<div class="flex justify-between text-xs text-[var(--muted-foreground)]"><span>{esc(clk.get("label", "Clock"))}</span><span class="font-mono">{cprog}/{cmax}</span></div>'
+                f'<div class="w-full h-1.5 rounded-full bg-[var(--border)] overflow-hidden"><div class="h-full rounded-full" style="width:{cpct}%;background:var(--warning);"></div></div>'
+                f'</div>'
+            )
+        agenda_html = f'<div class="text-xs text-[var(--muted-foreground)] mt-1">{esc(f["agenda"])}</div>' if f.get("agenda") else ""
+        mem_rows = []
+        for m in f.get("members") or []:
+            role_part = f' ({esc(m["role"])})' if m.get("role") else ""
+            detail_part = esc(m.get("lastAction") or m.get("agenda") or "")
+            mem_rows.append(
+                f'<div class="text-xs pl-2 border-l border-[var(--border)] text-[var(--muted-foreground)]">'
+                f'<span class="text-[var(--foreground)] font-medium">{esc(m.get("name", "Member"))}</span>{role_part} · {esc(m.get("attitude", "neutral"))}'
+                f'{f": {detail_part}" if detail_part else ""}</div>'
+            )
+        mem_html = f'<div class="space-y-1 mt-2 pt-2 border-t border-[var(--card-border)]">{"".join(mem_rows)}</div>' if mem_rows else ""
+        return (
+            f'<div class="rounded-md bg-[var(--card)] border border-[var(--border)] p-3 text-sm">'
+            f'<div class="flex items-center justify-between gap-2"><span class="font-medium">{esc(f["name"])}</span>'
+            f'<span class="px-2 py-0.5 rounded-full text-xs border border-[var(--border)] text-[var(--muted-foreground)]">{esc(f.get("stance", "neutral"))}</span></div>'
+            f'{agenda_html}{clk_html}{mem_html}</div>'
+        )
+
+    factions_cards = "".join(_render_faction_card(f) for f in factions) or f'<div class="text-xs text-[var(--muted-foreground)]">{"暂无派系记录" if zh else "No factions recorded."}</div>'
+
+    def _render_quest_card(q: dict[str, Any]) -> str:
+        obj_html = f'<div class="text-[var(--foreground)]">{esc(q["objective"])}</div>' if q.get("objective") else ""
+        beat_html = f'<div class="text-[var(--muted-foreground)]">{esc(q["currentBeat"])}</div>' if q.get("currentBeat") else ""
+        icon = "⭐ " if q.get("type") == "main" else "◦ "
+        return (
+            f'<div class="rounded-md bg-[var(--card)] border border-[var(--border)] p-3 space-y-1 text-xs">'
+            f'<div class="flex items-center justify-between gap-2"><span class="font-medium text-sm text-[var(--foreground)]">{icon}{esc(q.get("title", "Quest"))}</span>'
+            f'<span class="px-2 py-0.5 rounded-full border border-[var(--border)] text-[var(--muted-foreground)]">{esc(q.get("status", "active"))}</span></div>'
+            f'{obj_html}{beat_html}</div>'
+        )
+
+    quest_cards = "".join(_render_quest_card(q) for q in quests) or f'<div class="text-xs text-[var(--muted-foreground)]">{"暂无任务记录" if zh else "No quests recorded yet."}</div>'
+
+    locs_html = "".join(
+        f'<div class="text-xs text-[var(--muted-foreground)]"><span class="font-medium text-[var(--foreground)]">{esc(loc.get("name", ""))}</span>: {esc(loc.get("details", ""))}</div>'
+        for loc in world_ledger.get("locations", [])
+    )
+    lore_html = "".join(
+        f'<div class="text-xs text-[var(--muted-foreground)]">R{esc(str(item.get("round", "?")))}: {esc(item.get("entry", ""))}</div>'
+        for item in world_ledger.get("loreUpdates", [])
+    )
+    replan_html = "".join(
+        f'<div class="text-xs text-[var(--muted-foreground)]">R{esc(str(rp.get("round", "?")))} [{esc(rp.get("trigger", "replan"))}]: {esc(rp.get("summary", ""))}</div>'
+        for rp in world_ledger.get("replanLog", [])
+    )
+    ledger_sections = "".join(
+        part for part in (
+            f'<div class="space-y-1"><h3 class="text-xs font-medium text-[var(--foreground)]">{"已发现地点" if zh else "Locations"}</h3>{locs_html}</div>' if locs_html else "",
+            f'<div class="space-y-1"><h3 class="text-xs font-medium text-[var(--foreground)]">{"世界新情报" if zh else "Lore Updates"}</h3>{lore_html}</div>' if lore_html else "",
+            f'<div class="space-y-1"><h3 class="text-xs font-medium text-[var(--foreground)]">{"主线重规划记录" if zh else "Replan Log"}</h3>{replan_html}</div>' if replan_html else "",
+        ) if part
+    )
+    ledger_html = f'<div class="rounded-lg bg-[var(--card)] border border-[var(--border)] p-3 space-y-3">{ledger_sections}</div>' if ledger_sections else ""
 
     npcs_chips = "".join(
         f'<span class="px-2.5 py-1 rounded-full text-xs bg-[var(--card)] border border-[var(--border)] text-[var(--foreground)]">{esc(n)}</span>'
@@ -1435,13 +1662,18 @@ def render_hud_html(payload: dict[str, Any], standalone: bool = False, storyline
     </section>
     <section id="tab-world" class="tab-panel hidden space-y-4">
       <div class="space-y-2">
-        <h2 class="text-sm font-medium text-[var(--muted-foreground)]">{"派系" if zh else "Factions"}</h2>
+        <h2 class="text-sm font-medium text-[var(--muted-foreground)]">{"任务线" if zh else "Quests"}</h2>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">{quest_cards}</div>
+      </div>
+      <div class="space-y-2">
+        <h2 class="text-sm font-medium text-[var(--muted-foreground)]">{"派系与成员" if zh else "Factions & Members"}</h2>
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">{factions_cards}</div>
       </div>
       <div class="space-y-2">
         <h2 class="text-sm font-medium text-[var(--muted-foreground)]">{"在场NPC" if zh else "Active NPCs"}</h2>
         <div class="flex flex-wrap gap-2">{npcs_chips}</div>
       </div>
+      {ledger_html}
     </section>
     <section id="tab-story" class="tab-panel hidden space-y-4">
       <div class="rounded-lg bg-[var(--card)] border border-[var(--border)] p-4 space-y-2">
@@ -1637,6 +1869,11 @@ def cmd_start_round(args: argparse.Namespace) -> None:
             })
 
     storyline_text = read_text(cdir / "storyline.md").strip() if (cdir / "storyline.md").exists() else ""
+    all_quests = state.get("quests", [])
+    active_quests = [q for q in all_quests if q.get("status") == "active"]
+    needs_initial_main = not any(q.get("type") == "main" and q.get("status") == "active" for q in all_quests)
+    ledger = state.get("worldLedger") or _default_world_ledger()
+    factions_list = [_normalize_faction(f) for f in (state.get("world") or {}).get("factions", [])]
     emit({
         "roundNumber": new_round,
         "mode": state["mode"],
@@ -1649,6 +1886,14 @@ def cmd_start_round(args: argparse.Namespace) -> None:
         "gmDirective": state.get("gmContext"),
         "gmCorrection": args.correction,
         "mainStoryline": storyline_text or None,
+        "activeQuests": active_quests,
+        "needsInitialMainQuest": needs_initial_main,
+        "factions": factions_list,
+        "worldLedger": {
+            "locations": ledger.get("locations", [])[-12:],
+            "loreUpdates": ledger.get("loreUpdates", [])[-12:],
+            "replanLog": ledger.get("replanLog", [])[-5:],
+        },
         "activeMonsters": [m for m in state.get("monsters", []) if m.get("status") == "active"],
         "savedMonsters": [m for m in state.get("monsters", []) if m.get("status") == "saved"],
         "activeTeammates": [t for t in state.get("teammates", []) if t.get("status") == "active"],
@@ -2388,6 +2633,296 @@ def cmd_storyline_protect(args: argparse.Namespace) -> None:
     })
 
 
+def cmd_update_world(args: argparse.Namespace) -> None:
+    """Phase 5.5: update quests, replan triggers, factions/clocks/members, locations, lore, and emergent world NPCs."""
+    cdir = resolve_campaign_dir(args.campaign)
+    state = load_state(cdir)
+    lang = state.get("language", "en")
+    round_num = int((state.get("currentRoundState") or {}).get("roundNumber") or state.get("currentRound", 0))
+    payload = load_json_payload(args)
+
+    quests = state.setdefault("quests", [])
+    ledger = _ensure_world_ledger(state)
+
+    updated_quests: list[dict[str, Any]] = []
+    replan_events: list[dict[str, Any]] = []
+    updated_factions: list[dict[str, Any]] = []
+    triggered_clocks: list[dict[str, Any]] = []
+    added_locations: list[dict[str, Any]] = []
+    added_lore: list[dict[str, Any]] = []
+    added_world_npcs: list[str] = []
+
+    # --- Quests upsert & automatic main-quest replan tracking ---
+    old_forfeited_main: list[str] = []
+    new_active_main: list[str] = []
+    for qin in payload.get("quests") or []:
+        if not isinstance(qin, dict):
+            continue
+        qid = str(qin.get("id") or "").strip()
+        qtitle = str(qin.get("title") or "").strip()
+        if not qid and not qtitle:
+            continue
+        target = None
+        if qid:
+            target = next((q for q in quests if str(q.get("id", "")).lower() == qid.lower()), None)
+        if not target and qtitle:
+            target = next((q for q in quests if str(q.get("title", "")).strip().lower() == qtitle.lower()), None)
+
+        prev_status = target.get("status") if target else None
+        if target is None:
+            new_q: dict[str, Any] = {
+                "id": qid or slugify(qtitle),
+                "title": qtitle or qid,
+                "type": str(qin.get("type") or "side").lower(),
+                "status": str(qin.get("status") or "active").lower(),
+                "objective": str(qin.get("objective") or ""),
+                "stakes": str(qin.get("stakes") or ""),
+                "currentBeat": str(qin.get("currentBeat") or ""),
+                "milestones": list(qin.get("milestones") or []),
+                "consequencesIfIgnored": str(qin.get("consequencesIfIgnored") or ""),
+                "replanReason": str(qin.get("replanReason") or ""),
+                "createdRound": round_num,
+                "updatedRound": round_num,
+            }
+            for ms in qin.get("milestonesAdd") or []:
+                if ms not in new_q["milestones"]:
+                    new_q["milestones"].append(ms)
+            quests.append(new_q)
+            target = new_q
+            if target["type"] == "main" and target["status"] == "active":
+                new_active_main.append(target["title"])
+        else:
+            for field in ("title", "type", "status", "objective", "stakes", "currentBeat", "consequencesIfIgnored", "replanReason"):
+                if field in qin and qin[field] is not None:
+                    val = str(qin[field])
+                    target[field] = val.lower() if field in ("type", "status") else val
+            if isinstance(qin.get("milestones"), list):
+                target["milestones"] = list(qin["milestones"])
+            for ms in qin.get("milestonesAdd") or []:
+                m_list = target.setdefault("milestones", [])
+                if ms not in m_list:
+                    m_list.append(ms)
+            target["updatedRound"] = round_num
+
+        if target.get("type") == "main" and target.get("status") in ("forfeited", "diverged", "failed") and prev_status != target.get("status"):
+            old_forfeited_main.append(target["title"])
+            reason = str(qin.get("replanReason") or target.get("replanReason") or f"status changed to {target['status']}")
+            rp = {
+                "round": round_num,
+                "trigger": target["status"],
+                "oldQuest": target["title"],
+                "newQuest": "",
+                "summary": reason,
+            }
+            ledger["replanLog"].append(rp)
+            replan_events.append(rp)
+            mem_line = (
+                f"🧭 [主线重规划 - 第{round_num}回合] 主线「{target['title']}」状态变为 {target['status']}：{reason}"
+                if lang == "zh"
+                else f"🧭 [MAIN QUEST REPLAN - Round {round_num}] Main quest \"{target['title']}\" marked {target['status']}: {reason}"
+            )
+            _append_gm_memory_line(cdir, f"Round {round_num}", mem_line)
+
+        updated_quests.append(copy.deepcopy(target))
+
+    # Pair any newly added active main quest with forfeited/replaced main quests
+    if new_active_main:
+        for rp in replan_events:
+            if not rp["newQuest"]:
+                rp["newQuest"] = new_active_main[0]
+        if not replan_events:
+            prior_main = [q for q in quests if q.get("type") == "main" and q.get("title") not in new_active_main and q.get("status") in ("forfeited", "diverged", "failed")]
+            if prior_main:
+                old_title = prior_main[-1]["title"]
+                rp = {
+                    "round": round_num,
+                    "trigger": "replaced",
+                    "oldQuest": old_title,
+                    "newQuest": new_active_main[0],
+                    "summary": f"Replaced \"{old_title}\" with \"{new_active_main[0]}\".",
+                }
+                ledger["replanLog"].append(rp)
+                replan_events.append(rp)
+                mem_line = (
+                    f"🧭 [新主线 - 第{round_num}回合] 以「{new_active_main[0]}」接替「{old_title}」。"
+                    if lang == "zh"
+                    else f"🧭 [NEW MAIN QUEST - Round {round_num}] Replaced \"{old_title}\" with \"{new_active_main[0]}\"."
+                )
+                _append_gm_memory_line(cdir, f"Round {round_num}", mem_line)
+
+    # --- Factions, clocks & individual members ---
+    faction_inputs = payload.get("factions") or []
+    if faction_inputs:
+        if not isinstance(state.get("world"), dict):
+            state["world"] = {
+                "name": state.get("title", "World"),
+                "sourceFile": "",
+                "description": state.get("startingScenario", ""),
+                "lore": "",
+                "toneAndAtmosphere": "",
+                "factions": [],
+                "gmNotes": "",
+                "worldNpcs": [],
+            }
+        w_factions = state["world"].setdefault("factions", [])
+        for fin in faction_inputs:
+            if not isinstance(fin, dict) or not fin.get("name"):
+                continue
+            fname = str(fin["name"]).strip()
+            existing_f = resolve_name_match(w_factions, fname)
+            if existing_f is None:
+                existing_f = _normalize_faction({"name": fname})
+                w_factions.append(existing_f)
+            else:
+                # Ensure legacy factions have enriched keys
+                existing_f.setdefault("agenda", "")
+                existing_f.setdefault("clock", None)
+                if not isinstance(existing_f.get("members"), list):
+                    existing_f["members"] = []
+                existing_f.setdefault("notes", "")
+
+            for fld in ("stance", "agenda", "notes"):
+                if fld in fin and fin[fld] is not None:
+                    existing_f[fld] = str(fin[fld])
+
+            if isinstance(fin.get("clock"), dict):
+                cin = fin["clock"]
+                cmax = max(1, int(cin.get("max", 6)))
+                cprog = max(0, min(cmax, int(cin.get("progress", 0))))
+                existing_f["clock"] = {
+                    "label": str(cin.get("label") or (existing_f["clock"] or {}).get("label") or "Clock"),
+                    "progress": cprog,
+                    "max": cmax,
+                }
+            if fin.get("clockDelta") is not None and isinstance(existing_f.get("clock"), dict):
+                clk = existing_f["clock"]
+                cmax = max(1, int(clk.get("max", 6)))
+                clk["progress"] = max(0, min(cmax, int(clk.get("progress", 0)) + int(fin["clockDelta"])))
+
+            if isinstance(existing_f.get("clock"), dict) and existing_f["clock"]["progress"] >= existing_f["clock"]["max"]:
+                clk = existing_f["clock"]
+                trig = {
+                    "faction": existing_f["name"],
+                    "label": clk.get("label", "Clock"),
+                    "progress": clk["progress"],
+                    "max": clk["max"],
+                }
+                triggered_clocks.append(trig)
+                mem_line = (
+                    f"⏰ [派系时钟触发 - 第{round_num}回合] {existing_f['name']}「{clk.get('label', 'Clock')}」已满 ({clk['progress']}/{clk['max']})！"
+                    if lang == "zh"
+                    else f"⏰ [FACTION CLOCK FULL - Round {round_num}] {existing_f['name']} \"{clk.get('label', 'Clock')}\" filled ({clk['progress']}/{clk['max']})!"
+                )
+                _append_gm_memory_line(cdir, f"Round {round_num}", mem_line)
+
+            for minp in fin.get("members") or []:
+                if not isinstance(minp, dict) or not minp.get("name"):
+                    continue
+                mname = str(minp["name"]).strip()
+                m_list = existing_f.setdefault("members", [])
+                ex_m = resolve_name_match(m_list, mname)
+                if ex_m is None:
+                    ex_m = {
+                        "name": mname,
+                        "role": str(minp.get("role") or ""),
+                        "attitude": str(minp.get("attitude") or "neutral"),
+                        "agenda": str(minp.get("agenda") or ""),
+                        "status": str(minp.get("status") or "active"),
+                        "lastAction": str(minp.get("lastAction") or ""),
+                        "updatedRound": round_num,
+                    }
+                    m_list.append(ex_m)
+                else:
+                    for mf in ("role", "attitude", "agenda", "status", "lastAction"):
+                        if mf in minp and minp[mf] is not None:
+                            ex_m[mf] = str(minp[mf])
+                    ex_m["updatedRound"] = round_num
+
+            updated_factions.append(copy.deepcopy(existing_f))
+
+    # --- Discovered locations ---
+    for loc in payload.get("locations") or []:
+        if isinstance(loc, str):
+            loc_obj = {"name": loc.strip(), "details": ""}
+        elif isinstance(loc, dict) and loc.get("name"):
+            loc_obj = {"name": str(loc["name"]).strip(), "details": str(loc.get("details") or "")}
+        else:
+            continue
+        if not loc_obj["name"]:
+            continue
+        ex_loc = resolve_name_match(ledger["locations"], loc_obj["name"])
+        if ex_loc is None:
+            loc_obj["addedRound"] = round_num
+            ledger["locations"].append(loc_obj)
+            added_locations.append(loc_obj)
+        else:
+            if loc_obj["details"]:
+                ex_loc["details"] = loc_obj["details"]
+            ex_loc["updatedRound"] = round_num
+            added_locations.append(copy.deepcopy(ex_loc))
+
+    # --- Lore updates ---
+    for litem in payload.get("loreUpdates") or []:
+        entry_txt = litem.get("entry", "") if isinstance(litem, dict) else str(litem)
+        entry_txt = entry_txt.strip()
+        if not entry_txt:
+            continue
+        rec = {"round": round_num, "entry": entry_txt}
+        ledger["loreUpdates"].append(rec)
+        added_lore.append(rec)
+
+    # --- Emergent world NPCs ---
+    npc_inputs = payload.get("worldNpcs") or []
+    if npc_inputs:
+        if not isinstance(state.get("world"), dict):
+            state["world"] = {
+                "name": state.get("title", "World"),
+                "sourceFile": "",
+                "description": state.get("startingScenario", ""),
+                "lore": "",
+                "toneAndAtmosphere": "",
+                "factions": [],
+                "gmNotes": "",
+                "worldNpcs": [],
+            }
+        w_npcs = state["world"].setdefault("worldNpcs", [])
+        for nin in npc_inputs:
+            if not isinstance(nin, dict) or not nin.get("name"):
+                continue
+            nname = str(nin["name"]).strip()
+            ex_npc = resolve_name_match(w_npcs, nname)
+            if ex_npc is None:
+                ex_npc = {
+                    "name": nname,
+                    "summary": str(nin.get("summary") or nin.get("role") or ""),
+                    "gender": str(nin.get("gender") or ""),
+                    "personality": str(nin.get("personality") or ""),
+                    "appearance": str(nin.get("appearance") or ""),
+                    "backstory": str(nin.get("backstory") or ""),
+                    "abilities": str(nin.get("abilities") or ""),
+                    "voiceAndBehavior": str(nin.get("voiceAndBehavior") or ""),
+                }
+                w_npcs.append(ex_npc)
+            else:
+                for nf in ("summary", "gender", "personality", "appearance", "backstory", "abilities", "voiceAndBehavior"):
+                    if nf in nin and nin[nf] is not None:
+                        ex_npc[nf] = str(nin[nf])
+            added_world_npcs.append(ex_npc["name"])
+
+    save_state(cdir, state)
+    emit({
+        "ok": True,
+        "roundNumber": round_num,
+        "updatedQuests": updated_quests,
+        "replanEvents": replan_events,
+        "updatedFactions": updated_factions,
+        "triggeredClocks": triggered_clocks,
+        "addedLocations": added_locations,
+        "addedLore": added_lore,
+        "addedWorldNpcs": added_world_npcs,
+    })
+
+
 def cmd_storyline_update(args: argparse.Namespace) -> None:
     cdir = resolve_campaign_dir(args.campaign)
     state = load_state(cdir)
@@ -2404,22 +2939,25 @@ def cmd_storyline_update(args: argparse.Namespace) -> None:
 
     restored = restore_protected_sections(new_content, mapping)
 
-    # OC 80% length safety guard
-    if original.strip() and not args.force and len(restored) < len(original) * 0.8:
+    # OC 80% length safety guard (bypassed for intentional --replan or --force)
+    if original.strip() and not args.force and not args.replan and len(restored) < len(original) * 0.8:
         emit({
             "ok": False,
             "rejected": True,
-            "reason": f"Updated storyline ({len(restored)} chars) is <80% of original ({len(original)} chars). Use --force to override.",
+            "reason": f"Updated storyline ({len(restored)} chars) is <80% of original ({len(original)} chars). Use --replan for player-driven divergence or --force to override.",
         })
         sys.exit(2)
 
-    append_jsonl(cdir / "storyline_revisions.jsonl", {
+    rev_entry: dict[str, Any] = {
         "roundNumber": args.round or state.get("currentRound", 0),
         "changelog": changelog,
         "previousContent": original,
         "newContent": restored,
         "updatedAt": now_iso(),
-    })
+    }
+    if args.replan:
+        rev_entry["replan"] = True
+    append_jsonl(cdir / "storyline_revisions.jsonl", rev_entry)
     write_text(sl_path, restored.rstrip() + "\n")
     if prot_path.exists():
         prot_path.unlink()
@@ -2427,6 +2965,7 @@ def cmd_storyline_update(args: argparse.Namespace) -> None:
         "ok": True,
         "roundNumber": args.round or state.get("currentRound", 0),
         "changelog": changelog,
+        "replan": bool(args.replan),
         "newLength": len(restored),
     })
 
@@ -2440,8 +2979,9 @@ def cmd_rerun_round(args: argparse.Namespace) -> None:
         # Roll back to pre-round entity snapshot if present
         snap = rs.get("preRoundSnapshot")
         if snap:
-            for k in ("characters", "monsters", "teammates", "activeNpcs"):
-                state[k] = copy.deepcopy(snap.get(k, []))
+            for k in ("characters", "monsters", "teammates", "activeNpcs", "quests", "worldLedger", "world"):
+                if k in snap:
+                    state[k] = copy.deepcopy(snap[k])
         rs["gmScene"] = None
         rs["gmResolution"] = None
         rs["actions"] = []
@@ -2531,8 +3071,9 @@ def cmd_restart_campaign(args: argparse.Namespace) -> None:
     snap = state.get("initialSnapshot")
     if not snap:
         raise RuntimeError("No initialSnapshot found in campaign state.")
-    for k in ("characters", "monsters", "teammates", "activeNpcs", "recentSceneTypes", "pendingSurprise"):
-        state[k] = copy.deepcopy(snap.get(k, [] if k != "pendingSurprise" else None))
+    for k in ("characters", "monsters", "teammates", "activeNpcs", "quests", "worldLedger", "world", "recentSceneTypes", "pendingSurprise"):
+        if k in snap:
+            state[k] = copy.deepcopy(snap[k])
     state["currentRound"] = 0
     state["currentRoundState"] = None
     state["gmContext"] = None
@@ -2600,15 +3141,37 @@ def cmd_sync_to_library(args: argparse.Namespace) -> None:
                 write_text(target, updated)
                 synced.append(str(target))
 
-    if args.world_notes and state.get("world") and state["world"].get("sourceFile"):
+    if (args.world_notes or args.world_ledger) and state.get("world") and state["world"].get("sourceFile"):
         target = pathlib.Path(state["world"]["sourceFile"])
         if target.exists():
             text = read_text(target)
             if args.backup:
                 write_text(target.with_suffix(".md.bak"), text)
-            note = f"\n\n### Campaign Update — {state['title']} (Round {state['currentRound']})\n{args.world_notes.strip()}\n"
-            write_text(target, text.rstrip() + note)
-            synced.append(str(target))
+            blocks: list[str] = []
+            if args.world_notes:
+                blocks.append(args.world_notes.strip())
+            if args.world_ledger:
+                ledger = state.get("worldLedger") or _default_world_ledger()
+                if ledger.get("locations"):
+                    loc_lines = [f"- **{l['name']}**: {l.get('details', '')}" for l in ledger["locations"]]
+                    blocks.append("#### Discovered Locations\n" + "\n".join(loc_lines))
+                if ledger.get("loreUpdates"):
+                    lore_lines = [f"- (R{x.get('round', '?')}) {x.get('entry', '')}" for x in ledger["loreUpdates"]]
+                    blocks.append("#### Lore Updates\n" + "\n".join(lore_lines))
+                w_factions = state["world"].get("factions") or []
+                if w_factions:
+                    f_lines = []
+                    for f in w_factions:
+                        clk = f.get("clock")
+                        clk_txt = f" | Clock: {clk.get('label', 'Clock')} ({clk.get('progress', 0)}/{clk.get('max', 6)})" if isinstance(clk, dict) else ""
+                        f_lines.append(f"- **{f['name']}** (Stance: {f.get('stance', 'neutral')}{clk_txt})")
+                        for m in f.get("members") or []:
+                            f_lines.append(f"  - **{m['name']}** ({m.get('role', '')}) — {m.get('attitude', 'neutral')}: {m.get('lastAction') or m.get('agenda', '')}")
+                    blocks.append("#### Faction & Member State\n" + "\n".join(f_lines))
+            if blocks:
+                note = f"\n\n### Campaign Update — {state['title']} (Round {state['currentRound']})\n" + "\n\n".join(blocks) + "\n"
+                write_text(target, text.rstrip() + note)
+                synced.append(str(target))
 
     emit({"ok": True, "syncedFiles": synced})
 
@@ -2765,10 +3328,19 @@ def build_parser() -> argparse.ArgumentParser:
     pslp.add_argument("--campaign", required=True)
     pslp.set_defaults(func=cmd_storyline_protect)
 
+    # update-world
+    puw = sub.add_parser("update-world", help="Phase 5.5: update quests, factions/clocks/members, locations, lore, and emergent NPCs")
+    puw.add_argument("--campaign", required=True)
+    puw.add_argument("--json", default=None)
+    puw.add_argument("--json-file", default=None)
+    puw.add_argument("--stdin", action="store_true")
+    puw.set_defaults(func=cmd_update_world)
+
     # storyline-update
     pslu = sub.add_parser("storyline-update", help="Restore protected sections, check 80%% guard, save revision")
     pslu.add_argument("--campaign", required=True)
     pslu.add_argument("--round", type=int, default=None)
+    pslu.add_argument("--replan", action="store_true", help="Allow major arc restructure after main-quest divergence/forfeit")
     pslu.add_argument("--force", action="store_true")
     pslu.add_argument("--json", default=None)
     pslu.add_argument("--json-file", default=None)
@@ -2819,6 +3391,7 @@ def build_parser() -> argparse.ArgumentParser:
     psync.add_argument("--campaign", required=True)
     psync.add_argument("--characters", action="store_true")
     psync.add_argument("--world-notes", default=None)
+    psync.add_argument("--world-ledger", action="store_true", help="Append discovered locations, lore updates, and faction state")
     psync.add_argument("--backup", action="store_true")
     psync.set_defaults(func=cmd_sync_to_library)
 

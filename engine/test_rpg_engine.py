@@ -475,7 +475,7 @@ class TestHudRenderers(unittest.TestCase):
         self.assertIn("Dock Thug 1", hud_en)
         self.assertIn("Sera", hud_en)
         self.assertIn("Harbor Master Lin", hud_en)
-        self.assertIn("Iron Bargemen (wary)", hud_en)
+        self.assertIn("**Iron Bargemen** (wary)", hud_en)
 
         hud_zh = eng.format_status_hud(self._sample_payload("zh", "盐锁港战役"))
         self.assertIn("### 队伍", hud_zh)
@@ -528,6 +528,199 @@ class TestHudRenderers(unittest.TestCase):
             self.assertEqual(rc, 0, hres)
             self.assertTrue(out_html.exists())
             self.assertIn("HUD Test", out_html.read_text(encoding="utf-8"))
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+
+class TestQuestsFactionsAndReplan(unittest.TestCase):
+    def test_parse_factions_enriched_and_legacy(self) -> None:
+        enriched = """### Salt-Boiler Guild
+- Stance: guarded
+- Agenda: Lock down salvage rights.
+- Clock: Tariff Crackdown (2/6)
+- Members:
+  - **Tamlin Oakhart** (Factor) — anxious / hide missing coal
+  - **Foreman Garrick** (Enforcer) — cold; intimidate small crews
+Controls the coal kilns.
+
+### Legacy Guild
+- Stance: neutral
+Just old notes without agenda or members.
+"""
+        factions = eng._parse_factions(enriched)
+        self.assertEqual(len(factions), 2)
+        f0 = factions[0]
+        self.assertEqual(f0["name"], "Salt-Boiler Guild")
+        self.assertEqual(f0["stance"], "guarded")
+        self.assertEqual(f0["agenda"], "Lock down salvage rights.")
+        self.assertEqual(f0["clock"], {"label": "Tariff Crackdown", "progress": 2, "max": 6})
+        self.assertEqual(len(f0["members"]), 2)
+        self.assertEqual(f0["members"][0]["name"], "Tamlin Oakhart")
+        self.assertEqual(f0["members"][0]["role"], "Factor")
+        self.assertEqual(f0["members"][0]["attitude"], "anxious")
+        self.assertEqual(f0["members"][0]["agenda"], "hide missing coal")
+        # Legacy compatibility
+        f1 = factions[1]
+        self.assertEqual(f1["agenda"], "")
+        self.assertIsNone(f1["clock"])
+        self.assertEqual(f1["members"], [])
+
+    def test_update_world_replan_rollback_and_hud(self) -> None:
+        tmp = pathlib.Path(tempfile.mkdtemp(prefix="rpg_world_test_"))
+        try:
+            wf = tmp / "world.md"
+            cf = tmp / "char.md"
+            croot = tmp / "campaigns"
+            croot.mkdir()
+            wf.write_text(
+                """---
+name: Ashen Test
+---
+# Ashen Test
+
+## Description
+A fog port.
+
+## Factions
+### Salt Guild
+- Stance: guarded
+- Agenda: Control coal
+- Clock: Audit (3/4)
+- Members:
+  - **Tamlin** (Factor) — nervous / bury the ledger
+""",
+                encoding="utf-8",
+            )
+            cf.write_text(
+                """---
+name: Kaelen
+---
+# Kaelen
+
+## Default Game Stats
+```json
+{"class":"Fighter","level":1,"hp":12,"maxHp":12,"ac":11,"str":16,"dex":12,"con":14,"int":10,"wis":11,"cha":9}
+```
+""",
+                encoding="utf-8",
+            )
+            rc, init = run_cli(
+                "init-campaign", "--title", "Replan Test", "--slug", "replan-test",
+                "--world", str(wf), "--characters", str(cf), "--human", "Kaelen",
+                "--campaigns-dir", str(croot),
+                "--storyline", "Act 1: Investigate the missing coal shipments in the east basin.\n##do not change##\nKeep the brass key secret.\n##do not change end##\nAct 2: Confront the Guild Factor.",
+            )
+            self.assertEqual(rc, 0, init)
+            cdir = init["campaignDir"]
+
+            # Round 1: needsInitialMainQuest is True
+            rc, sr1 = run_cli("--seed", "5", "start-round", "--campaign", cdir)
+            self.assertEqual(rc, 0, sr1)
+            self.assertTrue(sr1["needsInitialMainQuest"])
+            self.assertEqual(len(sr1["factions"]), 1)
+
+            # Seed Main Quest, advance clock to 4/4 (triggers!), update member, add location/lore/NPC
+            uw_payload = {
+                "quests": [{
+                    "id": "main-coal",
+                    "title": "Expose the Coal Skimming",
+                    "type": "main",
+                    "status": "active",
+                    "objective": "Find the missing ledger before audit day.",
+                    "stakes": "Two salvage crews lose their licenses.",
+                    "currentBeat": "Tamlin is burning ledgers tonight.",
+                    "consequencesIfIgnored": "The Guild confiscates the east pier boats.",
+                }],
+                "factions": [{
+                    "name": "Salt Guild",
+                    "stance": "hostile",
+                    "clockDelta": 1,
+                    "members": [{
+                        "name": "Tamlin",
+                        "attitude": "panicked",
+                        "lastAction": "Sent a runner to bribe Clerk Nessa.",
+                    }],
+                }],
+                "locations": [{"name": "East Culvert", "details": "Flooded brick drain smelling of coal oil."}],
+                "loreUpdates": ["Clerk Nessa owes 40 silver to a dice house."],
+                "worldNpcs": [{"name": "Old Bren", "summary": "Night ferryman who saw Tamlin's skiff."}],
+            }
+            rc, uw = run_cli("update-world", "--campaign", cdir, "--json", json.dumps(uw_payload))
+            self.assertEqual(rc, 0, uw)
+            self.assertEqual(len(uw["triggeredClocks"]), 1)
+            self.assertEqual(uw["triggeredClocks"][0]["progress"], 4)
+            self.assertEqual(uw["addedWorldNpcs"], ["Old Bren"])
+
+            # Verify HUD layers show quest, clock, and member reaction
+            proc = subprocess.run([sys.executable, str(ENGINE_PATH), "status", "--campaign", cdir, "--format", "hud"], capture_output=True, text=True, encoding="utf-8")
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertIn("### Quests", proc.stdout)
+            self.assertIn("Expose the Coal Skimming", proc.stdout)
+            self.assertIn("4/4 Audit", proc.stdout)
+            self.assertIn("Sent a runner to bribe Clerk Nessa.", proc.stdout)
+
+            html_inline = run_cli("status", "--campaign", cdir)[1]
+            self.assertEqual(len(html_inline["quests"]), 1)
+            out_standalone = tmp / "dash.html"
+            rc, _ = run_cli("render-hud-html", "--campaign", cdir, "--standalone", "--output", str(out_standalone))
+            self.assertEqual(rc, 0)
+            dash_text = out_standalone.read_text(encoding="utf-8")
+            self.assertIn("Expose the Coal Skimming", dash_text)
+            self.assertIn("East Culvert", dash_text)
+            self.assertIn("Tamlin", dash_text)
+
+            # Test rerun-round rollback of IN_PROGRESS world mutations
+            rc, rr = run_cli("rerun-round", "--campaign", cdir, "--correction", "Try another angle")
+            self.assertEqual(rc, 0, rr)
+            rc, st_rb = run_cli("status", "--campaign", cdir)
+            self.assertEqual(rc, 0)
+            self.assertEqual(st_rb["quests"], [])
+            self.assertEqual(st_rb["factions"][0]["stance"], "guarded")
+            self.assertEqual(st_rb["factions"][0]["clock"]["progress"], 3)
+            self.assertEqual(st_rb["worldLedger"]["locations"], [])
+
+            # Re-apply main quest, complete Round 1, then forfeit & replan in Round 2
+            rc, _ = run_cli("update-world", "--campaign", cdir, "--json", json.dumps({"quests": uw_payload["quests"]}))
+            self.assertEqual(rc, 0)
+            rc, _ = run_cli("complete-round", "--campaign", cdir)
+            self.assertEqual(rc, 0)
+            rc, _ = run_cli("start-round", "--campaign", cdir)
+            self.assertEqual(rc, 0)
+
+            replan_payload = {
+                "quests": [
+                    {"id": "main-coal", "status": "forfeited", "replanReason": "Party burned the ledger and left town."},
+                    {"id": "main-escape", "title": "Break the Harbor Blockade", "type": "main", "status": "active", "objective": "Steal a tide-key and slip past the Watch."},
+                ]
+            }
+            rc, uw2 = run_cli("update-world", "--campaign", cdir, "--json", json.dumps(replan_payload))
+            self.assertEqual(rc, 0, uw2)
+            self.assertEqual(len(uw2["replanEvents"]), 1)
+            self.assertEqual(uw2["replanEvents"][0]["oldQuest"], "Expose the Coal Skimming")
+            self.assertEqual(uw2["replanEvents"][0]["newQuest"], "Break the Harbor Blockade")
+
+            # Storyline replan bypasses 80% guard while restoring ##do not change##
+            rc, _ = run_cli("storyline-protect", "--campaign", cdir)
+            self.assertEqual(rc, 0)
+            rc, upd = run_cli(
+                "storyline-update", "--campaign", cdir, "--replan",
+                "--json", json.dumps({"updatedStoryline": "New short arc.\n[[PROTECTED_0]]", "changelog": "Replan after forfeit."}),
+            )
+            self.assertEqual(rc, 0, upd)
+            self.assertTrue(upd["replan"])
+            sl_text = (pathlib.Path(cdir) / "storyline.md").read_text(encoding="utf-8")
+            self.assertIn("Keep the brass key secret.", sl_text)
+            self.assertIn("New short arc.", sl_text)
+
+            # Verify GM memory recorded replan
+            gm_mem = (pathlib.Path(cdir) / "memory" / "gm.md").read_text(encoding="utf-8")
+            self.assertIn("MAIN QUEST REPLAN", gm_mem)
+
+            # Verify sync-to-library --world-ledger works
+            rc, sy = run_cli("sync-to-library", "--campaign", cdir, "--world-ledger", "--backup")
+            self.assertEqual(rc, 0, sy)
+            self.assertTrue(wf.with_suffix(".md.bak").exists())
+            self.assertIn("Faction & Member State", wf.read_text(encoding="utf-8"))
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 

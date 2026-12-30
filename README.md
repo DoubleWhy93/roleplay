@@ -58,6 +58,7 @@ roleplay/
 ├── prompts/                         # Canonical bilingual prompt modules (EN + ZH)
 │   ├── gm-rpg.md
 │   ├── gm-story.md
+│   ├── gm-planning-and-factions.md
 │   ├── player-teammate-agent.md
 │   ├── dice-and-resolution.md
 │   ├── extractors-and-stats.md
@@ -84,7 +85,11 @@ roleplay/
 - **Anti-convergence engineering**: Scene diversity enforcement (EN + ZH), 12 EN / 12 ZH creative seeds, 12 EN / 12 ZH auto-surprises (every 4 rounds), manual one-shot surprises, 15% per-character Wild Cards (`d20 <= 3`), narrative drift regex filter, and generic-action regex filter.
 - **Exact D&D 3.5 math**: 4d6-drop-lowest, class hit dice, `max(1, hitDie + (lvl-1)*ceil((hitDie+1)/2) + lvl*conMod)`, temp HP absorption, `level*(level+1)*500` XP curve, multi-level-up (`+12` HP/maxHp, `+1` primary stat, AC `10 + dexMod + lvl//4`).
 - **Protected Storyline blocks**: `##do not change## ... ##do not change end##` preservation + 80% length safety guard + revision log.
-- **Plus a little more**: `inventory` & `conditions` tracking, faction metadata in world sheets, bilingual Chinese scene-type detection, story-prose stat-leak linter (`--check-stats`), pre-round rollback snapshot for `rerun-round`, `--seed` reproducibility, explicit `sync-to-library` export with `.bak` backup (implementing the snapshot/sync idea from `D:\repos\OC\plan`), and a **3-Layer HUD** (below).
+- **Plus a little more**:
+  - **Dynamic GM planning & Main Quest replanning** (`update-world` + `storyline-update --replan`): tracks `main`/`side` quests, off-screen `consequencesIfIgnored`, and immediately restructures the arc when players forfeit, sabotage, or diverge from the Main Quest.
+  - **Faction & individual member simulation**: tracks each faction's `stance`, `agenda`, tension `clock` (with automatic `triggeredClocks` alerts), and **individual member** attitudes, private agendas, and latest actions — factions are never monoliths.
+  - **Organic world-building**: `worldLedger` persists discovered `locations`, `loreUpdates`, `replanLog`, and promotes recurring improvised NPCs into `worldNpcs` (and can export back via `sync-to-library --world-ledger`).
+  - Plus `inventory` & `conditions` tracking, bilingual Chinese scene-type detection, story-prose stat-leak linter (`--check-stats`), pre-round rollback snapshot for `rerun-round`, `--seed` reproducibility, and a **3-Layer HUD** (below).
 
 ---
 
@@ -131,6 +136,7 @@ python engine/rpg_engine.py record-action --campaign tide-lock --character "Kael
 python engine/rpg_engine.py resolve-dice --campaign tide-lock --json-file rolls.json
 python engine/rpg_engine.py record-resolution --campaign tide-lock --file resolution.txt
 python engine/rpg_engine.py apply-stats --campaign tide-lock --json-file stats.json
+python engine/rpg_engine.py update-world --campaign tide-lock --json-file world_update.json
 python engine/rpg_engine.py complete-round --campaign tide-lock
 
 # Controls, memory, storyline, story & lifecycle
@@ -141,8 +147,9 @@ python engine/rpg_engine.py append-memory --campaign tide-lock --target gm --rou
 python engine/rpg_engine.py append-story --campaign tide-lock --round-range "1-3" --check-stats --file ch1.txt
 python engine/rpg_engine.py storyline-protect --campaign tide-lock
 python engine/rpg_engine.py storyline-update --campaign tide-lock --json-file review.json
+python engine/rpg_engine.py storyline-update --campaign tide-lock --replan --json-file replan.json
 python engine/rpg_engine.py clone-campaign --campaign tide-lock --new-slug tide-lock-2 --reset
-python engine/rpg_engine.py sync-to-library --campaign tide-lock --characters --backup
+python engine/rpg_engine.py sync-to-library --campaign tide-lock --characters --world-ledger --backup
 ```
 
 Run tests anytime with:

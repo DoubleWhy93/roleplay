@@ -16,10 +16,18 @@ tags: [genre, tone, setting]
 ## Factions
 ### Faction One
 - Stance: neutral
+- Agenda: Current organizational goal or pressure.
+- Clock: Project Label (0/6)
+- Members:
+  - **Member Name** (Role) — neutral / personal motive or secret
 Goals, resources, leadership, and friction with other factions.
 
 ### Faction Two
 - Stance: wary
+- Agenda: Current organizational goal or pressure.
+- Clock: Counter-Move Label (0/4)
+- Members:
+  - **Member Name** (Role) — wary / personal motive or secret
 Goals, resources, leadership, and friction with other factions.
 
 ## GM Notes

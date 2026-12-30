@@ -17,6 +17,7 @@ Always execute this runbook strictly in order. Do NOT skip CLI calls or fabricat
 - Player / Chaos / Teammate / Suggest rules: [player-teammate-agent.md](../../../prompts/player-teammate-agent.md)
 - Dice Resolver & GM Resolution: [dice-and-resolution.md](../../../prompts/dice-and-resolution.md)
 - Extractors, Stat Tracker & Level-Up Feats: [extractors-and-stats.md](../../../prompts/extractors-and-stats.md)
+- Dynamic GM Planning, Quests & Factions: [gm-planning-and-factions.md](../../../prompts/gm-planning-and-factions.md)
 - Memory, Storyline & Storyteller: [memory-storyline-storyteller.md](../../../prompts/memory-storyline-storyteller.md)
 
 ## Quick Start Check
@@ -34,7 +35,7 @@ python engine/rpg_engine.py start-round --campaign <slug>
 ```
 If resuming an interrupted round: add `--resume`.
 
-Read the JSON output: `roundNumber`, `initiativeOrder`, `sceneDiversity` (`overused`/`allowed`), `creativeSeed`, `activeSurprise`, `gmDirective`, `gmCorrection`, `mainStoryline`, `activeMonsters`, `savedMonsters`, `activeTeammates`, `activeNpcs`, `recentHistory`.
+Read the JSON output: `roundNumber`, `initiativeOrder`, `sceneDiversity` (`overused`/`allowed`), `creativeSeed`, `activeSurprise`, `gmDirective`, `gmCorrection`, `mainStoryline`, `activeQuests`, `needsInitialMainQuest`, `factions` (with `agenda`, `clock`, `members`), `worldLedger` (`locations`, `loreUpdates`, `replanLog`), `activeMonsters`, `savedMonsters`, `activeTeammates`, `activeNpcs`, `recentHistory`.
 
 Also read `campaigns/<slug>/memory/gm.md` (for NPC continuity) and the `world` block from `state.json` (description, lore, tone, factions, gmNotes, worldNpcs).
 
@@ -100,6 +101,17 @@ Walk through `initiativeOrder` (use the updated `initiativeOrder` returned by `r
      ```
    - Briefly celebrate the level-up and new feat in a compact out-of-narrative system note.
 
+### Phase 5.5 — World, Quest & Faction Tick (`update-world`)
+Follow `prompts/gm-planning-and-factions.md`. Run when any of these occurred (or if `needsInitialMainQuest == true` and the core conflict has surfaced):
+```powershell
+python engine/rpg_engine.py update-world --campaign <slug> --json-file <world_update.json>
+```
+- **Quests**: Establish/advance `main` or `side` quests. If players refused, betrayed, sabotaged, or ignored the Main Quest for 2+ rounds, mark it `"forfeited"` or `"diverged"` (with `replanReason`) and create the new emergent `"main"` quest rooted in the path players chose.
+- **Immediate Replan**: Whenever `replanEvents` is non-empty, immediately run `storyline-protect` → rewrite forward acts around the new branch → `storyline-update --replan` (do **not** wait for Round 5!).
+- **Factions & Individual Members**: Advance affected faction `clock`/`clockDelta`, update `stance`/`agenda`, and update individual `members` (`attitude`, `agenda`, `status`, `lastAction`) based on what each member personally knows and wants. If `triggeredClocks` is non-empty, execute that event in the next round's scene!
+- **Organic World-Building**: Persist newly discovered `locations`, `loreUpdates`, and recurring improvised `worldNpcs`.
+- Never print `[Quest Updated]` / `[Faction -10]` popups inside GM narrative prose.
+
 ### Finalize Round
 ```powershell
 python engine/rpg_engine.py complete-round --campaign <slug>
@@ -145,6 +157,9 @@ Use the layers that fit the request (all share `state.json`):
 | `directive <text>` | `set-directive --campaign <slug> --text "<text>"` (or `--clear`) |
 | `surprise <text>` | `queue-surprise --campaign <slug> --text "<text>"` (or `--clear`) |
 | `suggest [name]` | Generate 4 brief varied actions (JSON/list) per `player-teammate-agent.md` Section 4 |
+| `quests` | Show active/completed/forfeited/diverged quests from `status` (outside GM prose) |
+| `factions` | Show factions, clocks, and individual member reactions from `status` (outside GM prose) |
+| `replan [direction]` | Mark diverged/forfeited main quest via `update-world`, then run `storyline-protect` → `storyline-update --replan` |
 | `pause` / `resume` / `finish` | `set-status --campaign <slug> --status PAUSED|PLAYING|FINISHED` |
 | `restart` | Confirm with user first, then `restart-campaign --campaign <slug>` |
 | `clone <new-slug>` | `clone-campaign --campaign <slug> --new-slug <new-slug> [--reset]` |

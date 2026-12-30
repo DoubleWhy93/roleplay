@@ -174,8 +174,13 @@ function renderPartyTab(c: any, zh: boolean): string {
     .join("");
 
   const npcs = (c.activeNpcs || []).map((n: string) => `<span class="badge badge-info">${esc(n)}</span>`).join("");
+  const activeMain = (c.quests || []).find((q: any) => q.type === "main" && q.status === "active");
+  const mainQuestBanner = activeMain
+    ? `<div class="quest-banner"><strong>⭐ ${esc(activeMain.title)}</strong>${activeMain.currentBeat ? `<div class="card-sub">${esc(activeMain.currentBeat)}</div>` : ""}</div>`
+    : "";
 
   return `
+    ${mainQuestBanner}
     <div class="section-title">${zh ? "队伍成员" : "Party"}</div>
     <div class="grid">${charsHtml}</div>
     ${monsters ? `<div class="section-title">${zh ? "活跃敌人" : "Active Enemies"}</div><div class="grid">${monsters}</div>` : ""}
@@ -187,19 +192,93 @@ function renderPartyTab(c: any, zh: boolean): string {
 
 function renderWorldTab(c: any, zh: boolean): string {
   const w = c.world;
+  const quests = Array.isArray(c.quests) ? c.quests : [];
+  const questsHtml = quests.length
+    ? quests
+        .map((q: any) => {
+          const stClass = q.status === "active" ? "badge-success" : q.status === "forfeited" || q.status === "diverged" || q.status === "failed" ? "badge-warn" : "badge-info";
+          return `<div class="card">
+            <div class="card-head">
+              <div class="card-name">${q.type === "main" ? "⭐ " : "◦ "}${esc(q.title)}</div>
+              <span class="badge ${stClass}">${esc(q.status)}</span>
+            </div>
+            ${q.objective ? `<div class="card-sub"><strong>${zh ? "目标" : "Goal"}:</strong> ${esc(q.objective)}</div>` : ""}
+            ${q.currentBeat ? `<div class="card-sub">${esc(q.currentBeat)}</div>` : ""}
+            ${q.stakes || q.consequencesIfIgnored ? `<details>
+              <summary>${zh ? "赌注与忽略后果" : "Stakes & Fallout"}</summary>
+              ${q.stakes ? `<div class="card-sub"><strong>${zh ? "赌注" : "Stakes"}:</strong> ${esc(q.stakes)}</div>` : ""}
+              ${q.consequencesIfIgnored ? `<div class="card-sub"><strong>${zh ? "忽略后果" : "If ignored"}:</strong> ${esc(q.consequencesIfIgnored)}</div>` : ""}
+              ${q.replanReason ? `<div class="card-sub"><strong>${zh ? "重规划原因" : "Replan"}:</strong> ${esc(q.replanReason)}</div>` : ""}
+            </details>` : ""}
+          </div>`;
+        })
+        .join("")
+    : `<div class="muted">${zh ? "暂无任务记录。" : "No quests recorded yet."}</div>`;
+
   const factions = (w?.factions || [])
-    .map((f: any) => `<div class="card">
-      <div class="card-head">
-        <div class="card-name">${esc(f.name)}</div>
-        <span class="badge">${esc(f.stance)}</span>
-      </div>
-      ${f.notes ? `<div class="card-sub">${esc(f.notes)}</div>` : ""}
-    </div>`)
+    .map((f: any) => {
+      const clk = f.clock && typeof f.clock === "object" && f.clock.max
+        ? (() => {
+            const cmax = Math.max(1, Number(f.clock.max || 6));
+            const cprog = Math.max(0, Math.min(cmax, Number(f.clock.progress || 0)));
+            const cpct = Math.round((cprog / cmax) * 100);
+            const fillCls = cprog >= cmax ? "bar-danger" : "bar-warn";
+            return `<div>
+              <div class="bar-row"><span>${esc(f.clock.label || "Clock")}</span><span class="mono">${cprog}/${cmax}</span></div>
+              <div class="bar-track thin"><div class="bar-fill ${fillCls}" style="width:${cpct}%"></div></div>
+            </div>`;
+          })()
+        : "";
+      const members = Array.isArray(f.members) ? f.members : [];
+      const memHtml = members.length
+        ? `<details>
+            <summary>${zh ? `派系成员 (${members.length})` : `Members (${members.length})`}</summary>
+            <div class="member-list">
+              ${members
+                .map(
+                  (m: any) => `<div class="member-item">
+                    <div><strong>${esc(m.name)}</strong>${m.role ? ` <span class="card-sub">(${esc(m.role)})</span>` : ""} · <span class="badge">${esc(m.attitude || "neutral")}</span></div>
+                    ${m.agenda ? `<div class="card-sub">${esc(m.agenda)}</div>` : ""}
+                    ${m.lastAction ? `<div class="card-sub"><em>${zh ? "最新动态" : "Latest"}:</em> ${esc(m.lastAction)}</div>` : ""}
+                  </div>`
+                )
+                .join("")}
+            </div>
+          </details>`
+        : "";
+      return `<div class="card">
+        <div class="card-head">
+          <div class="card-name">${esc(f.name)}</div>
+          <span class="badge">${esc(f.stance)}</span>
+        </div>
+        ${f.agenda ? `<div class="card-sub"><strong>${zh ? "议程" : "Agenda"}:</strong> ${esc(f.agenda)}</div>` : ""}
+        ${clk}
+        ${f.notes ? `<div class="card-sub">${esc(f.notes)}</div>` : ""}
+        ${memHtml}
+      </div>`;
+    })
     .join("");
+
+  const ledger = c.worldLedger || { locations: [], loreUpdates: [], replanLog: [] };
+  const locsHtml = (ledger.locations || [])
+    .map((l: any) => `<div class="dice-line"><strong>${esc(l.name)}</strong>${l.details ? `: ${esc(l.details)}` : ""}</div>`)
+    .join("");
+  const loreHtml = (ledger.loreUpdates || [])
+    .map((x: any) => `<div class="dice-line"><span class="mono">R${esc(x.round ?? "?")}</span> ${esc(x.entry)}</div>`)
+    .join("");
+  const replanHtml = (ledger.replanLog || [])
+    .map((rp: any) => `<div class="dice-line"><span class="mono">R${esc(rp.round ?? "?")}</span> [${esc(rp.trigger)}] ${esc(rp.oldQuest || "")}${rp.newQuest ? ` → ${esc(rp.newQuest)}` : ""}: ${esc(rp.summary || "")}</div>`)
+    .join("");
+
   return `
+    <div class="section-title">${zh ? "任务线（主线 / 支线）" : "Quests"}</div>
+    <div class="grid">${questsHtml}</div>
     ${w ? `<div class="section-title">${esc(w.name)}</div>
       <div class="prose-box">${esc(w.description || "")}${w.toneAndAtmosphere ? `\n\n<em>${esc(w.toneAndAtmosphere)}</em>` : ""}</div>` : ""}
-    ${factions ? `<div class="section-title">${zh ? "派系势力" : "Factions"}</div><div class="grid">${factions}</div>` : ""}
+    ${factions ? `<div class="section-title">${zh ? "派系与成员" : "Factions & Members"}</div><div class="grid">${factions}</div>` : ""}
+    ${locsHtml ? `<div class="section-title">${zh ? "已发现地点" : "Discovered Locations"}</div><div style="display:flex;flex-direction:column;gap:4px;">${locsHtml}</div>` : ""}
+    ${loreHtml ? `<div class="section-title">${zh ? "世界新情报" : "Lore Updates"}</div><div style="display:flex;flex-direction:column;gap:4px;">${loreHtml}</div>` : ""}
+    ${replanHtml ? `<div class="section-title">${zh ? "主线重规划记录" : "Replan Log"}</div><div style="display:flex;flex-direction:column;gap:4px;">${replanHtml}</div>` : ""}
     <div class="section-title">${zh ? "主线剧情" : "Main Storyline"}</div>
     ${renderStorylineHtml(c.storyline || "", zh)}
     <div class="section-title">${zh ? "GM 记忆摘要" : "GM Memory"}</div>

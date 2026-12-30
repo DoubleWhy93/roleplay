@@ -18,14 +18,29 @@ Damp, tactile, grounded maritime noir with dry humor and quiet desperation. Powe
 ## Factions
 ### Salt-Boiler Guild
 - Stance: guarded
+- Agenda: Lock down all independent brass and coal salvage before the winter tariff audit.
+- Clock: Guild Tariff Crackdown (1/6)
+- Members:
+  - **Broker Tamlin Oakhart** (Factor) — anxious / hide missing coal shipments before headquarters audits his books
+  - **Foreman Garrick** (Kiln Enforcer) — cold / squeeze small diving crews out of the east pier
 Owns the coal kilns and controls three-quarters of the city's export taxes. Wants to force independent salvage divers to sell all brass and coal exclusively through guild brokers.
 
 ### Tide-Lock Salvagers
 - Stance: strained
+- Agenda: Prove the sluice accident was sabotage and win fair salvage shares.
+- Clock: Diver Walkout (2/6)
+- Members:
+  - **Harbor Master Maren Vex** (Overseer) — torn / protect divers without losing guild crane grease money
+  - **Pip the Bell-Boy** (Lookout) — eager / avenge his sister's bruised crew and spot night-lock smugglers
 A loose union of divers, winch-hands, and small boat owners. Desperate for fair salvage shares after two divers died in a sabotaged sluice last month.
 
 ### The Harbor Watch
 - Stance: neutral
+- Agenda: Keep Warehouse Row calm and cover the station's coal and lamp-oil debts.
+- Clock: Audit Exposure (0/4)
+- Members:
+  - **Sergeant Holt** (Dock Captain) — weary / avoid a riot until municipal pay arrives
+  - **Clerk Nessa** (Records Clerk) — evasive / keep the missing inspection ledger buried
 Underpaid municipal guards led by pragmatists who care more about keeping the quay quiet and the fire-buckets full than chasing high-minded justice.
 
 ## GM Notes

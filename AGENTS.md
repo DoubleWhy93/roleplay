@@ -35,5 +35,8 @@ Recognize natural player requests during a campaign:
 - **`surprise <text>`**: Run `queue-surprise` (one-shot surprise for the next round).
 - **`suggest [character]`**: Generate 4 brief varied actions (only when asked!).
 - **`story` / `story <range>`**: Compile or display `story.md` (load `storyteller-export` skill).
+- **`quests`**: Summarize active/diverged/forfeited quests from `state.json` (outside narrative prose).
+- **`factions`**: Show factions, tension clocks, and individual member stances/last actions (outside narrative prose).
+- **`replan [direction]`**: Immediately run `update-world` (forfeit/diverge old main quest if needed) and `storyline-protect` → `storyline-update --replan`.
 - **`review storyline`**: Run `storyline-protect` → review → `storyline-update`.
 - **`pause` / `resume` / `finish` / `restart` / `clone <new-slug>` / `sync`**: Run the corresponding CLI command.

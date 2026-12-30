@@ -21797,9 +21797,30 @@ function buildCampaignPayload(requestedSlug) {
         factions: (state.world.factions || []).map((f) => ({
           name: f.name,
           stance: f.stance || "neutral",
+          agenda: String(f.agenda || ""),
+          clock: f.clock && typeof f.clock === "object" ? {
+            label: String(f.clock.label || "Clock"),
+            progress: Number(f.clock.progress || 0),
+            max: Math.max(1, Number(f.clock.max || 6))
+          } : null,
+          members: Array.isArray(f.members) ? f.members.map((m) => ({
+            name: String(m.name || "Member"),
+            role: String(m.role || ""),
+            attitude: String(m.attitude || "neutral"),
+            agenda: String(m.agenda || ""),
+            status: String(m.status || "active"),
+            lastAction: String(m.lastAction || ""),
+            updatedRound: Number(m.updatedRound || 0)
+          })) : [],
           notes: String(f.notes || "").slice(0, 400)
         }))
       } : null,
+      quests: Array.isArray(state.quests) ? state.quests : [],
+      worldLedger: state.worldLedger && typeof state.worldLedger === "object" ? {
+        locations: Array.isArray(state.worldLedger.locations) ? state.worldLedger.locations : [],
+        loreUpdates: Array.isArray(state.worldLedger.loreUpdates) ? state.worldLedger.loreUpdates : [],
+        replanLog: Array.isArray(state.worldLedger.replanLog) ? state.worldLedger.replanLog : []
+      } : { locations: [], loreUpdates: [], replanLog: [] },
       characters,
       activeMonsters: (state.monsters || []).filter((m) => m.status === "active"),
       savedMonsters: (state.monsters || []).filter((m) => m.status === "saved"),

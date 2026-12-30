@@ -57,6 +57,13 @@ You are a world state analyst. Do NOT invent an unrelated epic — read the play
 3. Make **only minor adjustments** preserving user-authored major acts, climax, and ending intent. If on track, keep unchanged (`"No changes needed."` / `"无需修改。"`).
 4. Submit via `python engine/rpg_engine.py storyline-update --campaign <slug> --json '{"updatedStoryline": "...", "changelog": "..."}'`. The engine restores protected blocks unconditionally and enforces the **80% length safety guard**.
 
+### On-Demand Replan Mode (Player Forfeit / Major Divergence)
+Do NOT wait for Round 5 when the players refuse, sabotage, forfeit, or diverge away from the active Main Quest:
+1. Update quests and off-screen fallout via `update-world` (mark old main quest `forfeited`/`diverged`, create the new emergent `main` quest, tick faction clocks/members).
+2. Run `python engine/rpg_engine.py storyline-protect --campaign <slug>`.
+3. Rewrite the **forward acts** around the players' actual chosen path and the world's fallout (do NOT erase already-played events, and preserve every `[[PROTECTED_N]]` token verbatim).
+4. Submit with `python engine/rpg_engine.py storyline-update --campaign <slug> --replan --json '{"updatedStoryline": "...", "changelog": "..."}'`. (`--replan` bypasses the 80% length guard while still restoring protected blocks and flagging `"replan": true` in `storyline_revisions.jsonl`.)
+
 ---
 
 ## 4. Master Novelist Storyteller (`story.md`, delayed by 1 round)
